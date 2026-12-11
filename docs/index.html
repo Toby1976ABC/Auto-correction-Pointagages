@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pointages — corrections automatiques</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1b1f24; --muted: #667085; --line: #e4e7ec;
+    --accent: #2f6fed; --ok: #12805c; --warn: #b54708; --bad: #c0362c; --chip: #eef2f6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1216; --card: #171b21; --text: #e6e9ee; --muted: #98a2b3; --line: #2a3039; --chip: #222831; --accent: #6b9bff; --ok: #3ccf91; --warn: #f5a524; --bad: #ff6b5f; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 20px; background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; }
+  header .sp { flex: 1; }
+  main { max-width: 1100px; margin: 0 auto; padding: 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px; margin-bottom: 16px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: var(--chip); font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .chip.ok { color: var(--ok); } .chip.warn { color: var(--warn); } .chip.bad { color: var(--bad); }
+  nav { display: flex; gap: 4px; margin-bottom: 16px; flex-wrap: wrap; }
+  nav button { background: none; border: 0; padding: 8px 14px; border-radius: 8px; color: var(--muted); font: inherit; cursor: pointer; }
+  nav button.on { background: var(--card); color: var(--text); box-shadow: 0 0 0 1px var(--line); font-weight: 600; }
+  nav .count { background: var(--accent); color: #fff; border-radius: 999px; padding: 0 7px; font-size: 12px; margin-left: 4px; }
+  button.btn { font: inherit; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+  button.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.btn.danger { color: var(--bad); }
+  button.btn:disabled { opacity: .5; cursor: default; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+  td .sub { color: var(--muted); font-size: 13px; }
+  .row-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  input, select, textarea { font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); }
+  label.field { display: grid; gap: 4px; font-size: 14px; align-content: start; }
+  label.field small { color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; align-items: start; }
+  .empty { color: var(--muted); padding: 24px; text-align: center; }
+  #login { max-width: 360px; margin: 12vh auto; }
+  #login h1 { font-size: 20px; margin: 0 0 4px; }
+  #login form { display: grid; gap: 12px; margin-top: 16px; }
+  .msg { padding: 10px 12px; border-radius: 8px; background: var(--chip); margin-top: 10px; font-size: 14px; }
+  .msg.bad { color: var(--bad); } .msg.ok { color: var(--ok); }
+  .mode-test { background: #fff4e5; color: #8a4b00; border: 1px solid #f5c27a; border-radius: 10px; padding: 10px 14px; margin-bottom: 16px; }
+  @media (prefers-color-scheme: dark) { .mode-test { background: #2c2110; color: #f5c27a; border-color: #6b4a14; } }
+  .hidden { display: none !important; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<!-- ───────────── Login ───────────── -->
+<section id="login" class="card hidden">
+  <h1>Pointages Factorial</h1>
+  <div class="sub" style="color:var(--muted)">Corrections automatiques — accès RH</div>
+  <form id="loginForm">
+    <label class="field">Identifiant <input id="u" autocomplete="username" placeholder="ex. melissa" required></label>
+    <label class="field">Mot de passe <input id="p" type="password" autocomplete="current-password" required></label>
+    <button class="btn primary" type="submit">Se connecter</button>
+  </form>
+  <div id="loginMsg" class="msg bad hidden"></div>
+</section>
+
+<!-- ───────────── App ───────────── -->
+<div id="app" class="hidden">
+  <header>
+    <h1>Pointages — corrections automatiques</h1>
+    <span id="chipMode" class="chip"></span>
+    <span id="chipKey" class="chip"></span>
+    <span class="sp"></span>
+    <span id="who" class="chip"></span>
+    <button class="btn" id="logout">Déconnexion</button>
+  </header>
+  <main>
+    <div id="testBanner" class="mode-test hidden">
+      🧪 <b>Mode test</b> : rien n’est modifié dans Factorial. Les corrections sont seulement <i>proposées</i>. Vous pouvez les appliquer une par une, ou passer en mode réel dans <b>Réglages</b>.
+    </div>
+    <nav id="tabs">
+      <button data-tab="fixes" class="on">Corrections <span class="count hidden" id="cFix"></span></button>
+      <button data-tab="reviews">À vérifier <span class="count hidden" id="cRev"></span></button>
+      <button data-tab="runs">Passages</button>
+      <button data-tab="manual">Lancer un jour</button>
+      <button data-tab="settings">Réglages</button>
+    </nav>
+
+    <section id="tab-fixes" class="card">
+      <div class="toolbar">
+        <select id="fixFilter">
+          <option value="open">Propositions + appliquées</option>
+          <option value="proposed">Propositions (mode test)</option>
+          <option value="applied">Appliquées</option>
+          <option value="all">Toutes</option>
+        </select>
+        <input type="date" id="fixDate" title="Filtrer par jour">
+        <button class="btn" id="fixClear">Tous les jours</button>
+      </div>
+      <div id="fixList"></div>
+    </section>
+
+    <section id="tab-reviews" class="card hidden">
+      <div class="toolbar">
+        <label><input type="checkbox" id="showHandled"> Afficher aussi les éléments traités</label>
+      </div>
+      <div id="revList"></div>
+    </section>
+
+    <section id="tab-runs" class="card hidden"><div id="runList"></div></section>
+
+    <section id="tab-manual" class="card hidden">
+      <p>Analyse un jour passé dans Factorial. Le résultat arrive dans <b>Corrections</b>, dans <b>À vérifier</b> et par notification NTFY (environ une minute).</p>
+      <div class="toolbar">
+        <input type="date" id="runDate">
+        <select id="runMode">
+          <option value="test">Mode test (propositions seulement)</option>
+          <option value="live">Mode réel (corrige dans Factorial)</option>
+        </select>
+        <button class="btn primary" id="runBtn">Lancer</button>
+      </div>
+      <div id="runMsg" class="msg hidden"></div>
+    </section>
+
+    <section id="tab-settings" class="card hidden">
+      <form id="settingsForm">
+        <h3 style="margin-top:0">Fonctionnement</h3>
+        <div class="grid">
+          <label class="field">Mode
+            <select name="dryRun"><option value="true">Test : proposer seulement</option><option value="false">Réel : corriger automatiquement</option></select>
+          </label>
+          <label class="field">Accord minimum de l’équipe
+            <select name="consensusShare"><option value="0.5">50 %</option><option value="0.6">60 %</option><option value="0.67">⅔</option><option value="0.75">75 %</option></select>
+          </label>
+          <label class="field">Collègues minimum <input type="number" name="minPeers" min="2" max="20"></label>
+          <label class="field">Tolérance « même heure » (min) <input type="number" name="toleranceMin" min="1" max="60"></label>
+          <label class="field">Même poste si début à ± (min) <input type="number" name="sameSlotMin" min="10" max="180"></label>
+          <label class="field">Historique de secours (jours) <input type="number" name="historyDays" min="7" max="56" step="7"></label>
+          <label class="field">Limite de corrections par jour <input type="number" name="maxFixesPerRun" min="1" max="200"><small>Au-delà, rien n’est appliqué et une alerte est envoyée.</small></label>
+        </div>
+        <h3>Règles corrigées automatiquement</h3>
+        <label><input type="checkbox" name="rule_forgottenClockOut"> Sortie oubliée</label><br>
+        <label><input type="checkbox" name="rule_missingBreakReturn"> Pas de reprise après la pause</label><br>
+        <label><input type="checkbox" name="rule_shortBreak"> Pause beaucoup plus courte que celle de l’équipe</label>
+        <h3>Exclusions</h3>
+        <label class="field">Équipes jamais corrigées automatiquement <input name="excludedTeams" placeholder="ex. Direction, Cadres"><small>Noms d’équipes Factorial, séparés par des virgules.</small></label>
+        <h3>Notifications NTFY</h3>
+        <div class="grid">
+          <label class="field">Serveur <input name="ntfyServer" placeholder="https://ntfy.sh"></label>
+          <label class="field">Sujet (topic) <input name="ntfyTopic"><small>Abonnez-vous à ce sujet dans l’app NTFY.</small></label>
+          <label class="field">Lien du tableau de bord <input name="dashboardUrl" placeholder="https://…github.io/cabane-pointages-autofix/"><small>Ajoute un bouton « Ouvrir » dans les notifications.</small></label>
+        </div>
+        <div class="toolbar" style="margin-top:16px">
+          <button class="btn primary" type="submit">Enregistrer</button>
+          <button class="btn" type="button" id="testNtfy">Envoyer une notification de test</button>
+        </div>
+        <div id="setMsg" class="msg hidden"></div>
+      </form>
+    </section>
+  </main>
+</div>
+<div id="toast"></div>
+
+<script>
+const SUPABASE_URL = 'https://imshktitkfqtszpuwcwf.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_cwqUBrPVCPJg77EAmS3dfA_Leuht5lQ'; // public key, safe in a web page
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const frDate = (d) => d ? d.split('-').reverse().join('/') : '';
+const frDT = (t) => t ? new Date(t).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : '';
+const TYPE = { FORGOT_OUT: 'Sortie oubliée', NO_BREAK_RETURN: 'Pas de reprise après pause', SHORT_BREAK: 'Pause trop courte', OVERLAP: 'Chevauchement', ORDER: 'Entrée/sortie inversées', DOUBLE_TAP: 'Double badge' };
+const STATUS = { proposed: ['Proposée', 'warn'], applied: ['Appliquée', 'ok'], failed: ['Échec', 'bad'], undone: ['Annulée', ''], undo_failed: ['Annulation partielle', 'bad'], dismissed: ['Écartée', ''] };
+let me = null, settings = null;
+
+function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); setTimeout(() => el.classList.remove('show'), 2600); }
+function show(el, text, kind) { el.textContent = text; el.className = 'msg ' + (kind || ''); }
+
+async function call(body) {
+  const { data, error } = await sb.functions.invoke('autofix', { body });
+  if (error) {
+    let msg = error.message;
+    try { msg = (await error.context.json()).error || msg; } catch {}
+    throw new Error(msg);
+  }
+  return data;
+}
+
+// ───── auth ─────
+$('#loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const m = $('#loginMsg'); m.classList.add('hidden');
+  const id = $('#u').value.trim();
+  let email = id;
+  if (!id.includes('@')) {
+    const { data } = await sb.rpc('autofix_login_email', { p_username: id });
+    email = data;
+  }
+  if (!email) { show(m, 'Identifiant inconnu.', 'bad'); return; }
+  const { error } = await sb.auth.signInWithPassword({ email, password: $('#p').value });
+  if (error) { show(m, 'Identifiant ou mot de passe incorrect.', 'bad'); return; }
+  boot();
+});
+$('#logout').onclick = async () => { await sb.auth.signOut(); location.reload(); };
+
+async function boot() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) { $('#login').classList.remove('hidden'); $('#app').classList.add('hidden'); return; }
+  const { data: staff } = await sb.from('autofix_staff').select('username,display_name,email');
+  me = (staff || []).find((s) => s.email.toLowerCase() === session.user.email.toLowerCase());
+  if (!me) {
+    $('#login').classList.remove('hidden');
+    show($('#loginMsg'), 'Ce compte n’a pas accès à cet outil.', 'bad');
+    await sb.auth.signOut();
+    return;
+  }
+  $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
+  $('#who').textContent = '👤 ' + (me.display_name || me.username);
+  $('#runDate').value = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+  await Promise.all([loadSettings(), loadStatus()]);
+  refreshAll();
+}
+
+async function loadStatus() {
+  try {
+    const s = await call({ action: 'status' });
+    $('#chipKey').textContent = s.factorialKey ? `Factorial connecté · API ${s.apiVersion}` : 'Clé Factorial manquante';
+    $('#chipKey').className = 'chip ' + (s.factorialKey ? 'ok' : 'bad');
+  } catch (e) { $('#chipKey').textContent = 'Service indisponible'; $('#chipKey').className = 'chip bad'; }
+}
+
+// ───── tabs ─────
+$('#tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  document.querySelectorAll('#tabs button').forEach((x) => x.classList.toggle('on', x === b));
+  document.querySelectorAll('main > section').forEach((s) => s.classList.toggle('hidden', s.id !== 'tab-' + b.dataset.tab));
+});
+
+function refreshAll() { loadFixes(); loadReviews(); loadRuns(); }
+
+// ───── corrections ─────
+$('#fixFilter').onchange = loadFixes; $('#fixDate').onchange = loadFixes;
+$('#fixClear').onclick = () => { $('#fixDate').value = ''; loadFixes(); };
+
+async function loadFixes() {
+  let q = sb.from('autofix_fixes').select('*').order('work_date', { ascending: false }).order('employee_name').limit(300);
+  const f = $('#fixFilter').value;
+  if (f === 'open') q = q.in('status', ['proposed', 'applied', 'failed', 'undo_failed']);
+  else if (f !== 'all') q = q.eq('status', f);
+  if ($('#fixDate').value) q = q.eq('work_date', $('#fixDate').value);
+  const { data, error } = await q;
+  if (error) { $('#fixList').innerHTML = `<div class="msg bad">${esc(error.message)}</div>`; return; }
+  const proposed = (data || []).filter((x) => x.status === 'proposed').length;
+  $('#cFix').textContent = proposed; $('#cFix').classList.toggle('hidden', !proposed);
+  if (!data.length) { $('#fixList').innerHTML = '<div class="empty">Aucune correction pour ce filtre.</div>'; return; }
+  $('#fixList').innerHTML = `<table><thead><tr><th>Jour</th><th>Salarié</th><th>Correction</th><th>Base</th><th>Statut</th><th></th></tr></thead><tbody>${
+    data.map((x) => {
+      const [lbl, cls] = STATUS[x.status] || [x.status, ''];
+      const btns = x.status === 'proposed'
+        ? `<button class="btn primary" data-act="apply" data-id="${x.id}">Appliquer</button><button class="btn" data-act="dismiss" data-id="${x.id}">Écarter</button>`
+        : x.status === 'applied' ? `<button class="btn danger" data-act="undo" data-id="${x.id}">Annuler</button>` : '';
+      return `<tr>
+        <td>${frDate(x.work_date)}</td>
+        <td><b>${esc(x.employee_name)}</b><div class="sub">${esc(x.team || '')}</div></td>
+        <td>${esc(TYPE[x.type] || x.type)}<div class="sub">${esc(x.summary)}</div>${x.error ? `<div class="sub" style="color:var(--bad)">${esc(x.error)}</div>` : ''}</td>
+        <td><div class="sub">${esc(x.basis || '')}<br>accord ${esc(x.evidence || '')}</div></td>
+        <td><span class="chip ${cls}">${lbl}</span>${x.acted_by ? `<div class="sub">${esc(x.acted_by)}, ${frDT(x.acted_at)}</div>` : ''}</td>
+        <td><div class="row-actions">${btns}</div></td></tr>`;
+    }).join('')}</tbody></table>`;
+}
+
+$('#fixList').addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-act]'); if (!b) return;
+  const act = b.dataset.act;
+  const confirmText = { apply: 'Appliquer cette correction dans Factorial ?', undo: 'Annuler cette correction dans Factorial ?', dismiss: 'Écarter cette proposition ?' }[act];
+  if (!window.confirm(confirmText)) return;
+  b.disabled = true;
+  try { await call({ action: act, fixId: b.dataset.id }); toast({ apply: 'Correction appliquée', undo: 'Correction annulée', dismiss: 'Proposition écartée' }[act]); }
+  catch (err) { toast('Erreur : ' + err.message); }
+  loadFixes();
+});
+
+// ───── à vérifier ─────
+$('#showHandled').onchange = loadReviews;
+async function loadReviews() {
+  let q = sb.from('autofix_reviews').select('*').order('work_date', { ascending: false }).order('employee_name').limit(300);
+  if (!$('#showHandled').checked) q = q.eq('handled', false);
+  const { data, error } = await q;
+  if (error) { $('#revList').innerHTML = `<div class="msg bad">${esc(error.message)}</div>`; return; }
+  const open = (data || []).filter((r) => !r.handled).length;
+  $('#cRev').textContent = open; $('#cRev').classList.toggle('hidden', !open);
+  if (!data.length) { $('#revList').innerHTML = '<div class="empty">Rien à vérifier. 👍</div>'; return; }
+  $('#revList').innerHTML = `<table><thead><tr><th>Jour</th><th>Salarié</th><th>Anomalie</th><th>Note</th><th></th></tr></thead><tbody>${
+    data.map((r) => `<tr>
+      <td>${frDate(r.work_date)}</td>
+      <td><b>${esc(r.employee_name)}</b></td>
+      <td>${esc(TYPE[r.type] || r.type)}<div class="sub">${esc(r.reason)}</div></td>
+      <td><input data-note="${r.id}" value="${esc(r.note || '')}" placeholder="ex. corrigé dans Factorial" style="width:100%"></td>
+      <td><div class="row-actions">${r.handled
+        ? `<span class="chip ok">Traité</span><div class="sub">${esc(r.handled_by || '')}, ${frDT(r.handled_at)}</div><button class="btn" data-reopen="${r.id}">Rouvrir</button>`
+        : `<button class="btn primary" data-handle="${r.id}">Marquer traité</button>`}</div></td></tr>`).join('')}</tbody></table>`;
+}
+$('#revList').addEventListener('click', async (e) => {
+  const h = e.target.closest('[data-handle],[data-reopen]'); if (!h) return;
+  const id = h.dataset.handle || h.dataset.reopen;
+  const handled = !!h.dataset.handle;
+  const note = document.querySelector(`[data-note="${id}"]`)?.value || null;
+  const { error } = await sb.from('autofix_reviews').update({
+    handled, note, handled_by: handled ? (me.display_name || me.username) : null, handled_at: handled ? new Date().toISOString() : null,
+  }).eq('id', id);
+  toast(error ? 'Erreur : ' + error.message : handled ? 'Marqué comme traité' : 'Rouvert');
+  loadReviews();
+});
+
+// ───── passages ─────
+async function loadRuns() {
+  const { data } = await sb.from('autofix_runs').select('*').order('created_at', { ascending: false }).limit(60);
+  if (!data?.length) { $('#runList').innerHTML = '<div class="empty">Aucun passage pour l’instant. Le premier aura lieu demain matin vers 6h15.</div>'; return; }
+  $('#runList').innerHTML = `<table><thead><tr><th>Jour analysé</th><th>Lancé</th><th>Mode</th><th>Résultat</th></tr></thead><tbody>${
+    data.map((r) => {
+      const s = r.stats || {};
+      const res = r.status === 'running' ? '<span class="chip warn">En cours…</span>'
+        : r.status === 'error' ? `<span class="chip bad">Erreur</span><div class="sub">${esc(r.error)}</div>`
+        : `${s.fixes ?? 0} correction(s)${r.dry_run ? ' proposée(s)' : `, ${s.applied ?? 0} appliquée(s)`}, ${s.reviews ?? 0} à vérifier${(s.errors || []).length ? `<div class="sub" style="color:var(--warn)">${esc(s.errors.join(' · '))}</div>` : ''}`;
+      return `<tr><td>${frDate(r.work_date)}</td><td>${frDT(r.created_at)}<div class="sub">${r.trigger === 'cron' ? 'automatique' : esc(r.triggered_by || 'manuel')}</div></td>
+        <td>${r.dry_run ? '<span class="chip warn">Test</span>' : '<span class="chip ok">Réel</span>'}</td><td>${res}</td></tr>`;
+    }).join('')}</tbody></table>`;
+}
+
+// ───── lancement manuel ─────
+$('#runBtn').onclick = async () => {
+  const live = $('#runMode').value === 'live';
+  if (live && !confirm(`Corriger réellement le ${frDate($('#runDate').value)} dans Factorial ?`)) return;
+  const m = $('#runMsg'); $('#runBtn').disabled = true;
+  try {
+    const r = await call({ action: 'run', date: $('#runDate').value, dry: !live });
+    show(m, `Analyse du ${frDate(r.date)} lancée (${r.dryRun ? 'mode test' : 'mode réel'}). Résultat dans environ une minute.`, 'ok');
+    pollRun(r.runId);
+  } catch (e) { show(m, e.message, 'bad'); }
+  $('#runBtn').disabled = false;
+};
+async function pollRun(id, n = 0) {
+  const { data } = await sb.from('autofix_runs').select('status,error,stats').eq('id', id).single();
+  if (data?.status === 'running' && n < 40) return setTimeout(() => pollRun(id, n + 1), 4000);
+  if (data?.status === 'error') show($('#runMsg'), 'Erreur : ' + data.error, 'bad');
+  else if (data?.status === 'done') { show($('#runMsg'), `Terminé : ${data.stats.fixes} correction(s), ${data.stats.reviews} à vérifier.`, 'ok'); }
+  refreshAll();
+}
+
+// ───── réglages ─────
+async function loadSettings() {
+  const { data } = await sb.from('autofix_settings').select('config').eq('id', 1).single();
+  settings = data?.config || {};
+  const f = $('#settingsForm');
+  f.dryRun.value = String(settings.dryRun !== false);
+  f.consensusShare.value = String(settings.consensusShare ?? 0.5);
+  for (const k of ['minPeers', 'toleranceMin', 'sameSlotMin', 'historyDays', 'maxFixesPerRun', 'ntfyServer', 'ntfyTopic', 'dashboardUrl']) f[k].value = settings[k] ?? '';
+  for (const k of ['forgottenClockOut', 'missingBreakReturn', 'shortBreak']) f['rule_' + k].checked = settings.rules?.[k] !== false;
+  f.excludedTeams.value = (settings.excludedTeams || []).join(', ');
+  const test = settings.dryRun !== false;
+  $('#testBanner').classList.toggle('hidden', !test);
+  $('#chipMode').textContent = test ? '🧪 Mode test' : '⚡ Mode réel';
+  $('#chipMode').className = 'chip ' + (test ? 'warn' : 'ok');
+}
+$('#settingsForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const goingLive = f.dryRun.value === 'false' && settings.dryRun !== false;
+  if (goingLive && !confirm('Passer en mode réel ? Les corrections seront appliquées automatiquement dans Factorial chaque matin.')) return;
+  const num = (k) => Number(f[k].value);
+  const config = {
+    ...settings,
+    dryRun: f.dryRun.value === 'true',
+    consensusShare: Number(f.consensusShare.value),
+    minPeers: num('minPeers'), toleranceMin: num('toleranceMin'), sameSlotMin: num('sameSlotMin'),
+    historyDays: num('historyDays'), maxFixesPerRun: num('maxFixesPerRun'),
+    rules: { forgottenClockOut: f.rule_forgottenClockOut.checked, missingBreakReturn: f.rule_missingBreakReturn.checked, shortBreak: f.rule_shortBreak.checked },
+    excludedTeams: f.excludedTeams.value.split(',').map((s) => s.trim()).filter(Boolean),
+    ntfyServer: f.ntfyServer.value.trim() || 'https://ntfy.sh', ntfyTopic: f.ntfyTopic.value.trim(), dashboardUrl: f.dashboardUrl.value.trim(),
+  };
+  const { error } = await sb.from('autofix_settings').update({ config, updated_at: new Date().toISOString(), updated_by: me.display_name || me.username }).eq('id', 1);
+  show($('#setMsg'), error ? 'Erreur : ' + error.message : 'Réglages enregistrés.', error ? 'bad' : 'ok');
+  loadSettings();
+});
+$('#testNtfy').onclick = async () => {
+  try { await call({ action: 'test_ntfy' }); show($('#setMsg'), 'Notification envoyée. Vérifiez l’app NTFY.', 'ok'); }
+  catch (e) { show($('#setMsg'), 'Échec : ' + e.message, 'bad'); }
+};
+
+boot();
+</script>
+</body>
+</html>
