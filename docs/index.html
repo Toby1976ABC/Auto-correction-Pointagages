@@ -61,7 +61,18 @@
   @media (prefers-color-scheme: dark) { .mode-test { background: #2c2110; color: #f5c27a; border-color: #6b4a14; } }
   .hidden { display: none !important; }
   #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
-  #toast.show { opacity: 1; }
+  #toast.show { opacity: 1; }body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background: url("cabane.png") center / min(40vmin, 320px) no-repeat;
+  opacity: 0.08;
+  pointer-events: none;
+  z-index: -1;
+}
+@media (prefers-color-scheme: dark) {
+  body::before { opacity: 0.12; filter: invert(1); }
+}
 </style>
 </head>
 <body>
